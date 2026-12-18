@@ -1,6 +1,7 @@
-git package com.stockroom.controller;
+package com.stockroom.controller;
 
 import com.stockroom.dto.CreateIssueRequest;
+import com.stockroom.dto.IncreaseQuantityRequest;
 import com.stockroom.model.IssueRequest;
 import com.stockroom.service.IssueRequestService;
 import java.util.List;
@@ -34,5 +35,18 @@ public class IssueRequestController {
   @PostMapping("/{id}/approve")
   public Map<String, IssueRequest> approveRequest(@PathVariable Long id) {
     return Map.of("request", issueRequestService.approveRequest(id));
+  }
+
+  @PostMapping("/{id}/increase")
+  public Map<String, Object> increaseQuantity(
+      @PathVariable Long id,
+      @RequestBody(required = false) IncreaseQuantityRequest request) {
+    Integer newQuantity = request != null ? request.getNewQuantity() : null;
+    return issueRequestService.increaseQuantity(id, newQuantity);
+  }
+
+  @GetMapping("/{id}/history")
+  public Map<String, Object> getIncreaseHistory(@PathVariable Long id) {
+    return Map.of("requestId", id, "history", issueRequestService.getIncreaseHistory(id));
   }
 }

@@ -39,6 +39,28 @@ button {
   font-weight: 600;
 }
 button.secondary { background: #475569; margin-right: 4px; }
+button.small { padding: 5px 8px; font-size: 13px; }
+.action-group { display: flex; flex-wrap: wrap; gap: 6px; }
+.subpanel {
+  margin-top: 12px;
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+.subpanel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.muted { color: #64748b; font-size: 13px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
 th { background: #f1f5f9; }

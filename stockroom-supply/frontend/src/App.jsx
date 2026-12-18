@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { approveRequest, createRequest, fetchHealth, fetchMaterials, fetchRequests } from "./api/requestsApi";
+import {
+  approveRequest,
+  createRequest,
+  fetchHealth,
+  fetchMaterials,
+  fetchRequestHistory,
+  fetchRequests,
+  increaseRequestQuantity,
+} from "./api/requestsApi";
 
 const INITIAL_FORM = {
   materialId: "1",
@@ -30,6 +38,9 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", month: "" });
   const [banner, setBanner] = useState(null);
+  const [increaseTarget, setIncreaseTarget] = useState(null);
+  const [newQuantityInput, setNewQuantityInput] = useState("");
+  const [historyState, setHistoryState] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -73,6 +84,39 @@ export default function App() {
       await approveRequest(requestId);
       setBanner({ type: "ok", text: `Đã duyệt yêu cầu #${requestId}` });
       await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  function openIncreasePanel(request) {
+    setIncreaseTarget(request);
+    setNewQuantityInput(String(request.quantity + (request.material?.packSize || 1)));
+  }
+
+  async function handleIncreaseSubmit(event) {
+    event.preventDefault();
+    if (!increaseTarget) return;
+    try {
+      const parsed = Number(newQuantityInput);
+      const data = await increaseRequestQuantity(increaseTarget.id, parsed);
+      setBanner({
+        type: "ok",
+        text: `Đã tăng số lượng yêu cầu #${increaseTarget.id} lên ${data.request.quantity} (phí tăng: ${money(data.fee)})`,
+      });
+      setHistoryState({ request: data.request, history: data.history });
+      setIncreaseTarget(null);
+      setNewQuantityInput("");
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleViewHistory(request) {
+    try {
+      const data = await fetchRequestHistory(request.id);
+      setHistoryState({ request, history: data.history });
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -177,16 +221,99 @@ export default function App() {
                 <td>{money(request.baseAmount + request.addedAmount)}</td>
                 <td>{STATUS_LABELS[request.status] || request.status}</td>
                 <td>
-                  {request.status === "PENDING" && (
-                    <button type="button" onClick={() => handleApprove(request.id)}>
-                      Duyệt
+                  <div className="action-group">
+                    {request.status === "PENDING" && (
+                      <button type="button" className="small" onClick={() => handleApprove(request.id)}>
+                        Duyệt
+                      </button>
+                    )}
+                    {(request.status === "PENDING" || request.status === "APPROVED") && (
+                      <button
+                        type="button"
+                        className="small secondary"
+                        onClick={() => openIncreasePanel(request)}
+                      >
+                        Tăng SL ({request.modifyCount}/3)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="small secondary"
+                      onClick={() => handleViewHistory(request)}
+                    >
+                      Lịch sử
                     </button>
-                  )}
+                  </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
+
+        {increaseTarget && (
+          <div className="subpanel">
+            <div className="subpanel-header">
+              <strong>
+                Tăng số lượng yêu cầu #{increaseTarget.id} — {increaseTarget.material?.name} (hiện tại:{" "}
+                {increaseTarget.quantity}, quy cách: {increaseTarget.material?.packSize}, đã tăng:{" "}
+                {increaseTarget.modifyCount}/3)
+              </strong>
+              <button type="button" className="small secondary" onClick={() => setIncreaseTarget(null)}>
+                Đóng
+              </button>
+            </div>
+            <form className="inline-form" onSubmit={handleIncreaseSubmit}>
+              <label>
+                Số lượng mới{" "}
+                <input
+                  type="number"
+                  min={increaseTarget.quantity + 1}
+                  value={newQuantityInput}
+                  onChange={(e) => setNewQuantityInput(e.target.value)}
+                />
+              </label>
+              <button type="submit">Xác nhận tăng</button>
+            </form>
+          </div>
+        )}
+
+        {historyState && (
+          <div className="subpanel">
+            <div className="subpanel-header">
+              <strong>
+                Lịch sử tăng số lượng yêu cầu #{historyState.request.id} — {historyState.request.material?.name} (tổng
+                số lần tăng: {historyState.request.modifyCount}, tổng tiền tăng:{" "}
+                {money(historyState.request.addedAmount)})
+              </strong>
+              <button type="button" className="small secondary" onClick={() => setHistoryState(null)}>
+                Đóng
+              </button>
+            </div>
+            {historyState.history.length === 0 ? (
+              <div className="muted">Chưa có bản ghi lịch sử tăng số lượng nào trong bảng lịch sử.</div>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Lần</th><th>SL cũ</th><th>SL mới</th><th>Số thêm</th><th>Phí tăng</th><th>Ngày thực hiện</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyState.history.map((item, idx) => (
+                    <tr key={item.id}>
+                      <td>{idx + 1}</td>
+                      <td>{item.oldQuantity}</td>
+                      <td>{item.newQuantity}</td>
+                      <td>+{item.addedQuantity}</td>
+                      <td>{money(item.fee)}</td>
+                      <td>{item.createdDate}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
