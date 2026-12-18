@@ -34,7 +34,7 @@ export async function createRequest(payload) {
 
 export async function approveRequest(requestId) {
   return parseResponse(
-    await fetch(`/api/requests/${requestId}/approve`, {
+    await fetch(`/api/requests/${encodeURIComponent(requestId)}/approve`, {
       method: "POST",
     })
   );
@@ -42,7 +42,7 @@ export async function approveRequest(requestId) {
 
 export async function increaseRequestQuantity(requestId, newQuantity) {
   return parseResponse(
-    await fetch(`/api/requests/${requestId}/increase`, {
+    await fetch(`/api/requests/${encodeURIComponent(requestId)}/increase`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ newQuantity }),
@@ -51,12 +51,12 @@ export async function increaseRequestQuantity(requestId, newQuantity) {
 }
 
 export async function fetchRequestHistory(requestId) {
-  return parseResponse(await fetch(`/api/requests/${requestId}/history`));
+  return parseResponse(await fetch(`/api/requests/${encodeURIComponent(requestId)}/history`));
 }
 
 export async function issueRequest(requestId, deliveryType) {
   return parseResponse(
-    await fetch(`/api/requests/${requestId}/issue`, {
+    await fetch(`/api/requests/${encodeURIComponent(requestId)}/issue`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ deliveryType }),

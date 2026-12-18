@@ -132,7 +132,7 @@ class IssueRequestServiceTest {
   void approveRequest_approvesPendingOnTodayWithoutChangingStock() {
     Material m = material(1L, MaterialCategory.OFFICE, 5, 72000, 5);
     IssueRequest r = request(1L, m, "2026-12-18", 20, RequestStatus.PENDING);
-    when(issueRequestRepository.findById(1L)).thenReturn(Optional.of(r));
+    when(issueRequestRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(r));
     when(issueRequestRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
     IssueRequest approved = service.approveRequest(1L);
@@ -145,9 +145,9 @@ class IssueRequestServiceTest {
     Material m = material(4L, MaterialCategory.CLEANING, 4, 52000, 60);
     IssueRequest past = request(3L, m, "2026-12-17", 8, RequestStatus.PENDING);
     IssueRequest alreadyApproved = request(4L, m, "2026-12-21", 10, RequestStatus.APPROVED);
-    when(issueRequestRepository.findById(3L)).thenReturn(Optional.of(past));
-    when(issueRequestRepository.findById(4L)).thenReturn(Optional.of(alreadyApproved));
-    when(issueRequestRepository.findById(999L)).thenReturn(Optional.empty());
+    when(issueRequestRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(past));
+    when(issueRequestRepository.findByIdForUpdate(4L)).thenReturn(Optional.of(alreadyApproved));
+    when(issueRequestRepository.findByIdForUpdate(999L)).thenReturn(Optional.empty());
 
     assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.approveRequest(3L)).getStatus());
     assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.approveRequest(4L)).getStatus());
@@ -167,7 +167,8 @@ class IssueRequestServiceTest {
   void increaseQuantity_updatesRequestLogsHistoryAndPreservesStatus() {
     Material tissue = material(5L, MaterialCategory.CLEANING, 10, 6000, 400);
     IssueRequest req = request(5L, tissue, "2026-12-23", 100, RequestStatus.APPROVED);
-    when(issueRequestRepository.findById(5L)).thenReturn(Optional.of(req));
+    when(issueRequestRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(req));
+    when(materialRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(tissue));
     when(issueRequestRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
     when(quantityIncreaseLogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
     QuantityIncreaseLog savedLog = new QuantityIncreaseLog();
@@ -193,10 +194,11 @@ class IssueRequestServiceTest {
   }
 
   @Test
-  void increaseQuantity_allowsExactStockAndRejectsOverflowOrFourthAttempt() {
+  void increaseQuantity_allowsExactStockAndMax60AndRejectsOverflowOrFourthAttempt() {
     Material toner = material(8L, MaterialCategory.IT, 1, 1150000, 12);
     IssueRequest req6 = request(6L, toner, "2026-12-28", 6, RequestStatus.PENDING);
-    when(issueRequestRepository.findById(6L)).thenReturn(Optional.of(req6));
+    when(issueRequestRepository.findByIdForUpdate(6L)).thenReturn(Optional.of(req6));
+    when(materialRepository.findByIdForUpdate(8L)).thenReturn(Optional.of(toner));
     assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.increaseQuantity(6L, 13)).getStatus());
     assertEquals(6, req6.getQuantity());
 
@@ -206,9 +208,17 @@ class IssueRequestServiceTest {
     assertEquals(12, req6.getQuantity());
 
     Material tissue = material(5L, MaterialCategory.CLEANING, 10, 6000, 400);
+    IssueRequest reqMax60 = request(15L, tissue, "2026-12-28", 100, RequestStatus.PENDING);
+    when(issueRequestRepository.findByIdForUpdate(15L)).thenReturn(Optional.of(reqMax60));
+    when(materialRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(tissue));
+    when(quantityIncreaseLogRepository.findByRequestIdOrderByIdAsc(15L)).thenReturn(List.of());
+    service.increaseQuantity(15L, 160);
+    assertEquals(160, reqMax60.getQuantity());
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ApiException.class, () -> service.increaseQuantity(15L, 221)).getStatus());
+
     IssueRequest req7 = request(7L, tissue, "2026-12-29", 60, RequestStatus.PENDING);
     req7.setModifyCount(3);
-    when(issueRequestRepository.findById(7L)).thenReturn(Optional.of(req7));
+    when(issueRequestRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(req7));
     assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.increaseQuantity(7L, 70)).getStatus());
   }
 
@@ -218,12 +228,15 @@ class IssueRequestServiceTest {
     IssueRequest issued = request(13L, pen, "2026-12-20", 40, RequestStatus.ISSUED);
     IssueRequest past = request(3L, pen, "2026-12-17", 40, RequestStatus.PENDING);
     IssueRequest valid = request(2L, pen, "2026-12-22", 50, RequestStatus.PENDING);
+    when(issueRequestRepository.findByIdForUpdate(999L)).thenReturn(Optional.empty());
     when(issueRequestRepository.findById(999L)).thenReturn(Optional.empty());
-    when(issueRequestRepository.findById(13L)).thenReturn(Optional.of(issued));
-    when(issueRequestRepository.findById(3L)).thenReturn(Optional.of(past));
-    when(issueRequestRepository.findById(2L)).thenReturn(Optional.of(valid));
+    when(issueRequestRepository.findByIdForUpdate(13L)).thenReturn(Optional.of(issued));
+    when(issueRequestRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(past));
+    when(issueRequestRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(valid));
+    when(materialRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(pen));
 
     assertEquals(HttpStatus.NOT_FOUND, assertThrows(ApiException.class, () -> service.increaseQuantity(999L, 60)).getStatus());
+    assertEquals(HttpStatus.NOT_FOUND, assertThrows(ApiException.class, () -> service.getIncreaseHistory(999L)).getStatus());
     assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.increaseQuantity(13L, 60)).getStatus());
     assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.increaseQuantity(3L, 60)).getStatus());
     assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ApiException.class, () -> service.increaseQuantity(2L, null)).getStatus());
@@ -244,10 +257,11 @@ class IssueRequestServiceTest {
   }
 
   @Test
-  void issueRequest_deductsStockCalculatesFeesAndBlocksPostIssueMutations() {
+  void issueRequest_deductsStockCalculatesFeesDefaultsPickupAndBlocksPostIssueMutations() {
     Material mouse = material(7L, MaterialCategory.IT, 1, 250000, 25);
     IssueRequest req4 = request(4L, mouse, "2026-12-21", 10, RequestStatus.APPROVED);
-    when(issueRequestRepository.findById(4L)).thenReturn(Optional.of(req4));
+    when(issueRequestRepository.findByIdForUpdate(4L)).thenReturn(Optional.of(req4));
+    when(materialRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(mouse));
     when(materialRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
     when(issueRequestRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
@@ -263,6 +277,16 @@ class IssueRequestServiceTest {
     assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.approveRequest(4L)).getStatus());
     assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.increaseQuantity(4L, 12)).getStatus());
     assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.issueRequest(4L, "PICKUP")).getStatus());
+
+    // Approved request with past neededDate still issues and null deliveryType defaults to PICKUP
+    IssueRequest pastApproved = request(17L, mouse, "2026-12-11", 2, RequestStatus.APPROVED);
+    when(issueRequestRepository.findByIdForUpdate(17L)).thenReturn(Optional.of(pastApproved));
+    IssueRequest issuedPast = service.issueRequest(17L, null);
+    assertEquals(DeliveryType.PICKUP, issuedPast.getDeliveryType());
+    assertEquals(10000, issuedPast.getHandlingFee());
+    assertEquals(0, issuedPast.getDeliveryFee());
+    assertEquals(510000, issuedPast.getTotalAmount());
+    assertEquals(13, mouse.getStockQuantity());
   }
 
   @Test
@@ -270,9 +294,10 @@ class IssueRequestServiceTest {
     Material gloves = material(6L, MaterialCategory.CLEANING, 2, 18000, 30);
     IssueRequest req8 = request(8L, gloves, "2026-12-24", 40, RequestStatus.APPROVED);
     IssueRequest pending = request(2L, gloves, "2026-12-22", 10, RequestStatus.PENDING);
-    when(issueRequestRepository.findById(8L)).thenReturn(Optional.of(req8));
-    when(issueRequestRepository.findById(2L)).thenReturn(Optional.of(pending));
-    when(issueRequestRepository.findById(999L)).thenReturn(Optional.empty());
+    when(issueRequestRepository.findByIdForUpdate(8L)).thenReturn(Optional.of(req8));
+    when(materialRepository.findByIdForUpdate(6L)).thenReturn(Optional.of(gloves));
+    when(issueRequestRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(pending));
+    when(issueRequestRepository.findByIdForUpdate(999L)).thenReturn(Optional.empty());
 
     assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.issueRequest(8L, "PICKUP")).getStatus());
     assertEquals(RequestStatus.APPROVED, req8.getStatus());

@@ -114,9 +114,26 @@ public class IssueRequestService {
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Request not found"));
   }
 
+  private IssueRequest findRequestForUpdate(Long requestId) {
+    return issueRequestRepository.findByIdForUpdate(requestId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Request not found"));
+  }
+
+  private static int safeToInt(long value) {
+    try {
+      return Math.toIntExact(value);
+    } catch (ArithmeticException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Calculated amount exceeds supported range");
+    }
+  }
+
   public IssueRequest createRequest(CreateIssueRequest payload) {
     if (payload == null || payload.getDepartmentName() == null || payload.getDepartmentName().isBlank()) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "departmentName is required");
+    }
+    String departmentName = payload.getDepartmentName().trim();
+    if (departmentName.length() > 100) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "departmentName must be at most 100 characters");
     }
     if (payload.getMaterialId() == null) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "materialId is required");
@@ -142,17 +159,18 @@ public class IssueRequestService {
 
     IssueRequest request = new IssueRequest();
     request.setMaterial(material);
-    request.setDepartmentName(payload.getDepartmentName().trim());
+    request.setDepartmentName(departmentName);
     request.setNeededDate(neededDate);
     request.setQuantity(quantity);
     request.setUnitPrice(material.getUnitPrice());
-    request.setBaseAmount((int) ((long) quantity * material.getUnitPrice()));
+    request.setBaseAmount(safeToInt((long) quantity * material.getUnitPrice()));
     request.setStatus(RequestStatus.PENDING);
     return issueRequestRepository.save(request);
   }
 
+  @Transactional
   public IssueRequest approveRequest(Long requestId) {
-    IssueRequest request = findRequest(requestId);
+    IssueRequest request = findRequestForUpdate(requestId);
     if (request.getStatus() != RequestStatus.PENDING) {
       throw new ApiException(HttpStatus.CONFLICT, "Only PENDING requests can be approved");
     }
@@ -170,7 +188,7 @@ public class IssueRequestService {
         SECOND_TIER_LIMIT - FIRST_TIER_LIMIT);
     int thirdTierUnits = Math.max(addedUnits - SECOND_TIER_LIMIT, 0);
     long weightedPercentUnits = 100L * firstTierUnits + 90L * secondTierUnits + 80L * thirdTierUnits;
-    return (int) Math.round((weightedPercentUnits * unitPrice) / 100.0);
+    return safeToInt((weightedPercentUnits * unitPrice + 50L) / 100L);
   }
 
   public List<QuantityIncreaseLog> getIncreaseHistory(Long requestId) {
@@ -180,7 +198,7 @@ public class IssueRequestService {
 
   @Transactional
   public Map<String, Object> increaseQuantity(Long requestId, Integer newQuantity) {
-    IssueRequest request = findRequest(requestId);
+    IssueRequest request = findRequestForUpdate(requestId);
     if (request.getStatus() != RequestStatus.PENDING && request.getStatus() != RequestStatus.APPROVED) {
       throw new ApiException(HttpStatus.CONFLICT, "Only PENDING or APPROVED requests can be increased");
     }
@@ -202,7 +220,8 @@ public class IssueRequestService {
     if (addedUnits > MAX_ADDED_UNITS) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Each increase can add at most 60 units");
     }
-    Material material = request.getMaterial();
+    Material material = materialRepository.findByIdForUpdate(request.getMaterial().getId())
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Material not found"));
     if (newQuantity % material.getPackSize() != 0) {
       throw new ApiException(
           HttpStatus.BAD_REQUEST,
@@ -215,7 +234,7 @@ public class IssueRequestService {
     int fee = calculateIncreaseFee(request.getUnitPrice(), addedUnits);
     request.setQuantity(newQuantity);
     request.setModifyCount(request.getModifyCount() + 1);
-    request.setAddedAmount(request.getAddedAmount() + fee);
+    request.setAddedAmount(safeToInt((long) request.getAddedAmount() + fee));
     IssueRequest saved = issueRequestRepository.save(request);
 
     QuantityIncreaseLog log = new QuantityIncreaseLog();
@@ -245,7 +264,7 @@ public class IssueRequestService {
   public static int calculateHandlingFee(long subtotal) {
     long rawFee = (subtotal * 2L) / 100L;
     long flooredFee = (rawFee / 1000L) * 1000L;
-    return (int) Math.max(MIN_HANDLING_FEE, flooredFee);
+    return safeToInt(Math.max(MIN_HANDLING_FEE, flooredFee));
   }
 
   public static int calculateDeliveryFee(DeliveryType deliveryType, long subtotal) {
@@ -257,12 +276,13 @@ public class IssueRequestService {
 
   @Transactional
   public IssueRequest issueRequest(Long requestId, String rawDeliveryType) {
-    IssueRequest request = findRequest(requestId);
+    IssueRequest request = findRequestForUpdate(requestId);
     if (request.getStatus() != RequestStatus.APPROVED) {
       throw new ApiException(HttpStatus.CONFLICT, "Only APPROVED requests can be issued");
     }
     DeliveryType deliveryType = parseDeliveryType(rawDeliveryType);
-    Material material = request.getMaterial();
+    Material material = materialRepository.findByIdForUpdate(request.getMaterial().getId())
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Material not found"));
     if (request.getQuantity() > material.getStockQuantity()) {
       throw new ApiException(HttpStatus.CONFLICT, "Not enough stock to issue this request");
     }
@@ -270,11 +290,12 @@ public class IssueRequestService {
     long subtotal = (long) request.getBaseAmount() + request.getAddedAmount();
     int handlingFee = calculateHandlingFee(subtotal);
     int deliveryFee = calculateDeliveryFee(deliveryType, subtotal);
-    int totalAmount = (int) (subtotal + handlingFee + deliveryFee);
+    int totalAmount = safeToInt(subtotal + handlingFee + deliveryFee);
 
     material.setStockQuantity(material.getStockQuantity() - request.getQuantity());
     materialRepository.save(material);
 
+    request.setMaterial(material);
     request.setDeliveryType(deliveryType);
     request.setHandlingFee(handlingFee);
     request.setDeliveryFee(deliveryFee);

@@ -47,6 +47,7 @@ export default function App() {
   const [deliveryTypeInput, setDeliveryTypeInput] = useState("PICKUP");
   const [reportMonth, setReportMonth] = useState("2026-12");
   const [monthlyReport, setMonthlyReport] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -58,8 +59,16 @@ export default function App() {
       setToday(healthData.today);
       setRequests(requestsData.requests);
       setMaterials(materialsData.materials);
+      if (materialsData.materials.length > 0) {
+        setForm((prev) => {
+          const exists = materialsData.materials.some((m) => String(m.id) === String(prev.materialId));
+          return exists ? prev : { ...prev, materialId: String(materialsData.materials[0].id) };
+        });
+      }
+      return healthData;
     } catch (err) {
       setBanner({ type: "err", text: err.message });
+      return null;
     }
   }
 
@@ -73,19 +82,30 @@ export default function App() {
   }
 
   useEffect(() => {
-    refreshList();
-    loadReport("2026-12");
+    refreshList().then((healthData) => {
+      const defaultMonth = healthData?.today ? healthData.today.slice(0, 7) : "2026-12";
+      setReportMonth(defaultMonth);
+      loadReport(defaultMonth);
+    });
   }, []);
 
   async function handleCreate(event) {
     event.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
     try {
       const data = await createRequest({ ...form, materialId: Number(form.materialId), quantity: Number(form.quantity) });
       setBanner({ type: "ok", text: `Đã tạo yêu cầu #${data.request.id}` });
-      setForm(INITIAL_FORM);
+      setForm((prev) => ({
+        ...INITIAL_FORM,
+        materialId: materials[0] ? String(materials[0].id) : prev.materialId,
+        neededDate: today && today !== "..." ? today : INITIAL_FORM.neededDate,
+      }));
       await refreshList();
     } catch (err) {
       setBanner({ type: "err", text: err.message });
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -96,23 +116,31 @@ export default function App() {
   }
 
   async function handleApprove(requestId) {
+    if (submitting) return;
+    setSubmitting(true);
     try {
       await approveRequest(requestId);
       setBanner({ type: "ok", text: `Đã duyệt yêu cầu #${requestId}` });
+      setIncreaseTarget(null);
+      setIssueTarget(null);
       await refreshList();
     } catch (err) {
       setBanner({ type: "err", text: err.message });
+    } finally {
+      setSubmitting(false);
     }
   }
 
   function openIncreasePanel(request) {
+    setIssueTarget(null);
     setIncreaseTarget(request);
     setNewQuantityInput(String(request.quantity + (request.material?.packSize || 1)));
   }
 
   async function handleIncreaseSubmit(event) {
     event.preventDefault();
-    if (!increaseTarget) return;
+    if (!increaseTarget || submitting) return;
+    setSubmitting(true);
     try {
       const parsed = Number(newQuantityInput);
       const data = await increaseRequestQuantity(increaseTarget.id, parsed);
@@ -122,10 +150,13 @@ export default function App() {
       });
       setHistoryState({ request: data.request, history: data.history });
       setIncreaseTarget(null);
+      setIssueTarget(null);
       setNewQuantityInput("");
       await refreshList();
     } catch (err) {
       setBanner({ type: "err", text: err.message });
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -139,13 +170,15 @@ export default function App() {
   }
 
   function openIssuePanel(request) {
+    setIncreaseTarget(null);
     setIssueTarget(request);
     setDeliveryTypeInput("PICKUP");
   }
 
   async function handleIssueSubmit(event) {
     event.preventDefault();
-    if (!issueTarget) return;
+    if (!issueTarget || submitting) return;
+    setSubmitting(true);
     try {
       const data = await issueRequest(issueTarget.id, deliveryTypeInput);
       const issued = data.request;
@@ -156,9 +189,15 @@ export default function App() {
         )}, Phí giao: ${money(issued.deliveryFee)}, Tổng tiền: ${money(issued.totalAmount)}`,
       });
       setIssueTarget(null);
-      await Promise.all([refreshList(), loadReport(reportMonth)]);
+      setIncreaseTarget(null);
+      await refreshList();
+      if (reportMonth) {
+        await loadReport(reportMonth);
+      }
     } catch (err) {
       setBanner({ type: "err", text: err.message });
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -202,6 +241,7 @@ export default function App() {
           </select>
           <input
             placeholder="Phòng ban"
+            maxLength={100}
             value={form.departmentName}
             onChange={(e) => setForm({ ...form, departmentName: e.target.value })}
           />
@@ -212,7 +252,7 @@ export default function App() {
           <label>
             Số lượng <input type="number" min="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
           </label>
-          <button type="submit">Tạo yêu cầu</button>
+          <button type="submit" disabled={submitting}>Tạo yêu cầu</button>
         </form>
       </div>
 
@@ -271,7 +311,7 @@ export default function App() {
                 <td>
                   <div className="action-group">
                     {request.status === "PENDING" && (
-                      <button type="button" className="small" onClick={() => handleApprove(request.id)}>
+                      <button type="button" className="small" disabled={submitting} onClick={() => handleApprove(request.id)}>
                         Duyệt
                       </button>
                     )}
@@ -322,7 +362,7 @@ export default function App() {
                   <option value="DOOR">DOOR (Giao tận phòng ban — 30.000 VND, miễn phí từ 1.500.000)</option>
                 </select>
               </label>
-              <button type="submit">Xác nhận xuất kho</button>
+              <button type="submit" disabled={submitting}>Xác nhận xuất kho</button>
             </form>
           </div>
         )}
@@ -349,7 +389,7 @@ export default function App() {
                   onChange={(e) => setNewQuantityInput(e.target.value)}
                 />
               </label>
-              <button type="submit">Xác nhận tăng</button>
+              <button type="submit" disabled={submitting}>Xác nhận tăng</button>
             </form>
           </div>
         )}
