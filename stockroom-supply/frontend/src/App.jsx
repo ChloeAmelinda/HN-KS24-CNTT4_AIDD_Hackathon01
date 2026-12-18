@@ -4,9 +4,11 @@ import {
   createRequest,
   fetchHealth,
   fetchMaterials,
+  fetchMonthlyReport,
   fetchRequestHistory,
   fetchRequests,
   increaseRequestQuantity,
+  issueRequest,
 } from "./api/requestsApi";
 
 const INITIAL_FORM = {
@@ -41,6 +43,10 @@ export default function App() {
   const [increaseTarget, setIncreaseTarget] = useState(null);
   const [newQuantityInput, setNewQuantityInput] = useState("");
   const [historyState, setHistoryState] = useState(null);
+  const [issueTarget, setIssueTarget] = useState(null);
+  const [deliveryTypeInput, setDeliveryTypeInput] = useState("PICKUP");
+  const [reportMonth, setReportMonth] = useState("2026-12");
+  const [monthlyReport, setMonthlyReport] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -57,8 +63,18 @@ export default function App() {
     }
   }
 
+  async function loadReport(month = reportMonth) {
+    try {
+      const data = await fetchMonthlyReport(month);
+      setMonthlyReport(data);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
   useEffect(() => {
     refreshList();
+    loadReport("2026-12");
   }, []);
 
   async function handleCreate(event) {
@@ -117,6 +133,30 @@ export default function App() {
     try {
       const data = await fetchRequestHistory(request.id);
       setHistoryState({ request, history: data.history });
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  function openIssuePanel(request) {
+    setIssueTarget(request);
+    setDeliveryTypeInput("PICKUP");
+  }
+
+  async function handleIssueSubmit(event) {
+    event.preventDefault();
+    if (!issueTarget) return;
+    try {
+      const data = await issueRequest(issueTarget.id, deliveryTypeInput);
+      const issued = data.request;
+      setBanner({
+        type: "ok",
+        text: `Đã xuất kho yêu cầu #${issued.id} (${issued.deliveryType}) — Phí quản lý: ${money(
+          issued.handlingFee
+        )}, Phí giao: ${money(issued.deliveryFee)}, Tổng tiền: ${money(issued.totalAmount)}`,
+      });
+      setIssueTarget(null);
+      await Promise.all([refreshList(), loadReport(reportMonth)]);
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -218,7 +258,15 @@ export default function App() {
                 <td>{request.departmentName}</td>
                 <td>{request.neededDate}</td>
                 <td>{request.quantity}</td>
-                <td>{money(request.baseAmount + request.addedAmount)}</td>
+                <td>
+                  <div>{money(request.baseAmount + request.addedAmount)}</div>
+                  {request.status === "ISSUED" && (
+                    <div className="muted">
+                      Tổng: {money(request.totalAmount)} ({request.deliveryType}, QL: {money(request.handlingFee)},
+                      Giao: {money(request.deliveryFee)}, xuất: {request.issuedDate})
+                    </div>
+                  )}
+                </td>
                 <td>{STATUS_LABELS[request.status] || request.status}</td>
                 <td>
                   <div className="action-group">
@@ -236,6 +284,11 @@ export default function App() {
                         Tăng SL ({request.modifyCount}/3)
                       </button>
                     )}
+                    {request.status === "APPROVED" && (
+                      <button type="button" className="small" onClick={() => openIssuePanel(request)}>
+                        Xuất kho
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="small secondary"
@@ -249,6 +302,30 @@ export default function App() {
             ))}
           </tbody>
         </table>
+
+        {issueTarget && (
+          <div className="subpanel">
+            <div className="subpanel-header">
+              <strong>
+                Xuất kho yêu cầu #{issueTarget.id} — {issueTarget.material?.name} (SL: {issueTarget.quantity}, Tạm
+                tính: {money(issueTarget.baseAmount + issueTarget.addedAmount)})
+              </strong>
+              <button type="button" className="small secondary" onClick={() => setIssueTarget(null)}>
+                Đóng
+              </button>
+            </div>
+            <form className="inline-form" onSubmit={handleIssueSubmit}>
+              <label>
+                Cách giao{" "}
+                <select value={deliveryTypeInput} onChange={(e) => setDeliveryTypeInput(e.target.value)}>
+                  <option value="PICKUP">PICKUP (Tự nhận tại kho — 0 VND)</option>
+                  <option value="DOOR">DOOR (Giao tận phòng ban — 30.000 VND, miễn phí từ 1.500.000)</option>
+                </select>
+              </label>
+              <button type="submit">Xác nhận xuất kho</button>
+            </form>
+          </div>
+        )}
 
         {increaseTarget && (
           <div className="subpanel">
@@ -313,6 +390,46 @@ export default function App() {
               </table>
             )}
           </div>
+        )}
+      </div>
+
+      <div className="card">
+        <h3>Báo cáo xuất kho theo tháng</h3>
+        <div className="filter-row">
+          <input
+            type="month"
+            aria-label="Tháng báo cáo"
+            value={reportMonth}
+            onChange={(e) => setReportMonth(e.target.value)}
+          />
+          <button type="button" onClick={() => loadReport(reportMonth)}>
+            Xem báo cáo
+          </button>
+        </div>
+        {monthlyReport && (
+          <table>
+            <thead>
+              <tr>
+                <th>Loại vật tư</th><th>Số yêu cầu đã xuất</th><th>Tổng số lượng đã xuất</th><th>Tổng tiền</th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthlyReport.categories.map((row) => (
+                <tr key={row.category}>
+                  <td>{CATEGORY_LABELS[row.category] || row.category} ({row.category})</td>
+                  <td>{row.requestCount}</td>
+                  <td>{row.totalQuantity}</td>
+                  <td>{money(row.totalAmount)}</td>
+                </tr>
+              ))}
+              <tr>
+                <td><strong>Tổng cộng tháng {monthlyReport.month}</strong></td>
+                <td><strong>{monthlyReport.totalRequests}</strong></td>
+                <td>—</td>
+                <td><strong>{money(monthlyReport.totalAmount)}</strong></td>
+              </tr>
+            </tbody>
+          </table>
         )}
       </div>
     </div>

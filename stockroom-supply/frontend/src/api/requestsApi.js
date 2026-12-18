@@ -53,3 +53,19 @@ export async function increaseRequestQuantity(requestId, newQuantity) {
 export async function fetchRequestHistory(requestId) {
   return parseResponse(await fetch(`/api/requests/${requestId}/history`));
 }
+
+export async function issueRequest(requestId, deliveryType) {
+  return parseResponse(
+    await fetch(`/api/requests/${requestId}/issue`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deliveryType }),
+    })
+  );
+}
+
+export async function fetchMonthlyReport(month) {
+  const params = new URLSearchParams();
+  if (month) params.set("month", month);
+  return parseResponse(await fetch(`/api/reports/monthly?${params.toString()}`));
+}

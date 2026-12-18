@@ -2,6 +2,7 @@ package com.stockroom.controller;
 
 import com.stockroom.dto.CreateIssueRequest;
 import com.stockroom.dto.IncreaseQuantityRequest;
+import com.stockroom.dto.IssueSupplyRequest;
 import com.stockroom.model.IssueRequest;
 import com.stockroom.service.IssueRequestService;
 import java.util.List;
@@ -48,5 +49,13 @@ public class IssueRequestController {
   @GetMapping("/{id}/history")
   public Map<String, Object> getIncreaseHistory(@PathVariable Long id) {
     return Map.of("requestId", id, "history", issueRequestService.getIncreaseHistory(id));
+  }
+
+  @PostMapping("/{id}/issue")
+  public Map<String, IssueRequest> issueRequest(
+      @PathVariable Long id,
+      @RequestBody(required = false) IssueSupplyRequest request) {
+    String deliveryType = request != null ? request.getDeliveryType() : null;
+    return Map.of("request", issueRequestService.issueRequest(id, deliveryType));
   }
 }

@@ -5,7 +5,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.stockroom.dto.CreateIssueRequest;
+import com.stockroom.dto.MonthlyReportResponse;
 import com.stockroom.exception.ApiException;
+import com.stockroom.model.DeliveryType;
 import com.stockroom.model.IssueRequest;
 import com.stockroom.model.Material;
 import com.stockroom.model.MaterialCategory;
@@ -228,6 +230,92 @@ class IssueRequestServiceTest {
     assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ApiException.class, () -> service.increaseQuantity(2L, 50)).getStatus());
     assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ApiException.class, () -> service.increaseQuantity(2L, 55)).getStatus());
     assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ApiException.class, () -> service.increaseQuantity(2L, 120)).getStatus());
+  }
+
+  @Test
+  void calculateHandlingAndDeliveryFees_followExactRoundingMinAndThreshold() {
+    assertEquals(24000, IssueRequestService.calculateHandlingFee(1234000));
+    assertEquals(10000, IssueRequestService.calculateHandlingFee(420000));
+    assertEquals(30000, IssueRequestService.calculateHandlingFee(1500000));
+    assertEquals(0, IssueRequestService.calculateDeliveryFee(DeliveryType.PICKUP, 420000));
+    assertEquals(30000, IssueRequestService.calculateDeliveryFee(DeliveryType.DOOR, 420000));
+    assertEquals(30000, IssueRequestService.calculateDeliveryFee(DeliveryType.DOOR, 1499999));
+    assertEquals(0, IssueRequestService.calculateDeliveryFee(DeliveryType.DOOR, 1500000));
+  }
+
+  @Test
+  void issueRequest_deductsStockCalculatesFeesAndBlocksPostIssueMutations() {
+    Material mouse = material(7L, MaterialCategory.IT, 1, 250000, 25);
+    IssueRequest req4 = request(4L, mouse, "2026-12-21", 10, RequestStatus.APPROVED);
+    when(issueRequestRepository.findById(4L)).thenReturn(Optional.of(req4));
+    when(materialRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+    when(issueRequestRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+    IssueRequest issued = service.issueRequest(4L, "DOOR");
+    assertEquals(RequestStatus.ISSUED, issued.getStatus());
+    assertEquals(DeliveryType.DOOR, issued.getDeliveryType());
+    assertEquals(50000, issued.getHandlingFee());
+    assertEquals(0, issued.getDeliveryFee());
+    assertEquals(2550000, issued.getTotalAmount());
+    assertEquals(LocalDate.parse("2026-12-18"), issued.getIssuedDate());
+    assertEquals(15, mouse.getStockQuantity());
+
+    assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.approveRequest(4L)).getStatus());
+    assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.increaseQuantity(4L, 12)).getStatus());
+    assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.issueRequest(4L, "PICKUP")).getStatus());
+  }
+
+  @Test
+  void issueRequest_rejectsInsufficientStockPerCustomRuleAndInvalidInputs() {
+    Material gloves = material(6L, MaterialCategory.CLEANING, 2, 18000, 30);
+    IssueRequest req8 = request(8L, gloves, "2026-12-24", 40, RequestStatus.APPROVED);
+    IssueRequest pending = request(2L, gloves, "2026-12-22", 10, RequestStatus.PENDING);
+    when(issueRequestRepository.findById(8L)).thenReturn(Optional.of(req8));
+    when(issueRequestRepository.findById(2L)).thenReturn(Optional.of(pending));
+    when(issueRequestRepository.findById(999L)).thenReturn(Optional.empty());
+
+    assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.issueRequest(8L, "PICKUP")).getStatus());
+    assertEquals(RequestStatus.APPROVED, req8.getStatus());
+    assertEquals(30, gloves.getStockQuantity());
+    assertEquals(0, req8.getTotalAmount());
+
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ApiException.class, () -> service.issueRequest(8L, "EXPRESS")).getStatus());
+    assertEquals(HttpStatus.CONFLICT, assertThrows(ApiException.class, () -> service.issueRequest(2L, "PICKUP")).getStatus());
+    assertEquals(HttpStatus.NOT_FOUND, assertThrows(ApiException.class, () -> service.issueRequest(999L, null)).getStatus());
+  }
+
+  @Test
+  void getMonthlyReport_groupsByThreeCategoriesExactYearAndMonth() {
+    Material office = material(1L, MaterialCategory.OFFICE, 5, 72000, 150);
+    Material cleaning = material(5L, MaterialCategory.CLEANING, 10, 6000, 400);
+    IssueRequest rDec2026 = request(13L, office, "2026-12-02", 40, RequestStatus.ISSUED);
+    rDec2026.setIssuedDate(LocalDate.parse("2026-12-02"));
+    rDec2026.setTotalAmount(2937000);
+
+    IssueRequest rDec2025 = request(20L, office, "2025-12-10", 50, RequestStatus.ISSUED);
+    rDec2025.setIssuedDate(LocalDate.parse("2025-12-10"));
+    rDec2025.setTotalAmount(3672000);
+
+    IssueRequest rApproved = request(5L, cleaning, "2026-12-23", 100, RequestStatus.APPROVED);
+
+    when(issueRequestRepository.findAllByOrderByIdAsc()).thenReturn(List.of(rDec2026, rDec2025, rApproved));
+
+    MonthlyReportResponse report = service.getMonthlyReport("2026-12");
+    assertEquals("2026-12", report.getMonth());
+    assertEquals(3, report.getCategories().size());
+    assertEquals(MaterialCategory.OFFICE, report.getCategories().get(0).getCategory());
+    assertEquals(1, report.getCategories().get(0).getRequestCount());
+    assertEquals(40, report.getCategories().get(0).getTotalQuantity());
+    assertEquals(2937000L, report.getCategories().get(0).getTotalAmount());
+    assertEquals(MaterialCategory.CLEANING, report.getCategories().get(1).getCategory());
+    assertEquals(0, report.getCategories().get(1).getRequestCount());
+    assertEquals(MaterialCategory.IT, report.getCategories().get(2).getCategory());
+    assertEquals(0, report.getCategories().get(2).getRequestCount());
+    assertEquals(1, report.getTotalRequests());
+    assertEquals(2937000L, report.getTotalAmount());
+
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ApiException.class, () -> service.getMonthlyReport(null)).getStatus());
+    assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ApiException.class, () -> service.getMonthlyReport("2026-13")).getStatus());
   }
 }
 
